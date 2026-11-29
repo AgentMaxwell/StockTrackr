@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<style>
+  :root { --ink:#1d1d1f; --muted:#6b6b70; --line:#dcdce0; --bg:#f6f6f8; --accent:#1a7f5a; --cellar:#2b5fd9; --bar:#c2410c; --err:#b42318; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color:var(--ink); background:#fff; font-size:15px; }
+  .wrap { padding:12px; max-width:560px; margin:0 auto; }
+  h1 { font-size:18px; margin:4px 0 10px; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:10px; }
+  select, input[type=text] { font:inherit; padding:10px; border:1px solid var(--line); border-radius:10px; width:100%; background:#fff; }
+  input[type=text] { font-size:17px; }
+  button { font:inherit; border:0; border-radius:10px; padding:10px 14px; cursor:pointer; background:var(--bg); color:var(--ink); }
+  button.primary { background:var(--accent); color:#fff; font-weight:600; }
+  .toggle { display:flex; width:100%; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .toggle button { flex:1; border-radius:0; padding:14px; font-size:17px; font-weight:600; background:#fff; color:var(--muted); }
+  .toggle button.on.cellar { background:var(--cellar); color:#fff; }
+  .toggle button.on.bar { background:var(--bar); color:#fff; }
+  .small { font-size:13px; color:var(--muted); }
+  label.chk { display:flex; gap:6px; align-items:center; font-size:14px; color:var(--muted); white-space:nowrap; }
+  #mic { min-width:48px; font-size:20px; padding:8px 12px; }
+  #mic.listening { background:var(--err); color:#fff; }
+  .msg { padding:10px; border-radius:10px; margin-bottom:10px; font-size:14px; display:none; }
+  .msg.err { display:block; background:#fdecea; color:var(--err); }
+  .msg.ok { display:block; background:#e8f5ee; color:var(--accent); }
+  .choices { display:none; margin-bottom:10px; padding:10px; border:1px dashed var(--line); border-radius:10px; }
+  .choices button { display:block; width:100%; text-align:left; margin-top:6px; background:var(--bg); }
+  .sugg button { display:block; width:100%; text-align:left; margin-top:4px; background:#fff; border:1px solid var(--line); padding:8px 10px; font-size:14px; }
+  .sugg button span { color:var(--muted); float:right; }
+  ul.log { list-style:none; padding:0; margin:0; }
+  ul.log li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+  ul.log li .where { font-weight:600; }
+  ul.log li .where.cellar { color:var(--cellar); }
+  ul.log li .where.bar { color:var(--bar); }
+  ul.log li button { padding:6px 10px; font-size:13px; }
+  .hfbar { display:none; background:#fff4ed; border:1px solid #f3c7a8; border-radius:10px; padding:10px; margin-bottom:10px; font-size:14px; }
+  details { margin-top:14px; }
+  .setup { display:none; padding:12px; border:1px solid var(--line); border-radius:12px; margin-bottom:12px; background:var(--bg); }
+  summary { cursor:pointer; color:var(--muted); font-size:14px; }
+  #left button { display:inline-block; margin:3px 3px 0 0; padding:6px 9px; font-size:13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 id="title">Trixxy's Stock Count</h1>
+
+  <div id="setup" class="setup">
+    <b>Connect to your sheet</b>
+    <div class="small" style="margin:4px 0 8px">One-time setup on this phone. Paste the Web app link from Apps Script (Deploy → Manage deployments) and your access code.</div>
+    <input type="text" id="cfgUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <input type="text" id="cfgKey" placeholder="Access code" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
+    <button class="primary" id="cfgSave" style="margin-top:8px; width:100%">Connect</button>
+  </div>
+
+  <div class="row">
+    <select id="week" title="Which week's tab to fill in"></select>
+    <button id="refresh" title="Reload tabs and items from the sheet">⟳</button>
+    <button id="newweek" title="Copy Template to a new tab for this week">New week</button>
+  </div>
+
+  <div class="row">
+    <div class="toggle">
+      <button id="tCellar" class="cellar on">Cellar</button>
+      <button id="tBar" class="bar">Bar</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <input type="text" id="entry" placeholder="e.g. Romanoff - 11" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button id="mic" title="Tap once for hands-free">🎤</button>
+  </div>
+
+  <div id="hfbar" class="hfbar">
+    <div><b>Listening…</b> just say the item and number, e.g. “romanoff eleven”.</div>
+    <div class="small">“add romanoff three” adds to what's there · “bar”/“cellar” to switch · “undo” · “stop”</div>
+    <div id="heard" class="small" style="margin-top:4px"></div>
+  </div>
+
+  <div class="row" style="justify-content:space-between; flex-wrap:wrap">
+    <label class="chk"><input type="checkbox" id="add"> Add to what's already there</label>
+    <label class="chk"><input type="checkbox" id="readback" checked> Read back</label>
+    <button class="primary" id="go">Enter</button>
+  </div>
+
+  <div id="msg" class="msg"></div>
+  <div id="choices" class="choices"></div>
+  <div id="sugg" class="sugg"></div>
+
+  <div class="small" style="margin:12px 0 4px">This session</div>
+  <ul class="log" id="log"></ul>
+
+  <details id="leftBox">
+    <summary>Not counted yet in <span id="leftWhere">Cellar</span></summary>
+    <div id="left" style="margin-top:6px"></div>
+  </details>
+
+  <details id="connBox">
+    <summary>Connection settings</summary>
+    <div style="margin-top:6px"><button id="cfgEdit">Change sheet link / access code</button></div>
+  </details>
+
+  <details>
+    <summary>Tips</summary>
+    <div class="small" style="margin-top:6px; line-height:1.5">
+      Type part of the name then the number: <b>romanoff 11</b>, <b>captain spiced 6.1</b>, <b>red bull sf - 14</b>.<br>
+      Do several at once with commas: <b>gordons gin 11, gordons pink 3</b>.<br>
+      Saying <b>cellar</b> or <b>bar</b> in the line overrides the toggle for that item.<br>
+      Hands-free: tap 🎤 once and just keep talking – "romanoff eleven" … "gordons gin three" … say "bar" to switch, "undo" to undo, "stop" to finish. Tap ⏹ to stop.<br>
+      Counting something in two spots? Say or type <b>add</b> for that one: "add romanoff three" or "romanoff three more" adds 3 to what's there. Or tick <b>Add</b> to do it for everything.
+    </div>
+  </details>
+</div>
+
+<script>
+// ---------- connection ----------
+// Inside Google Sheets (sidebar) google.script.run exists. On a normal website we
+// send the same calls to the Apps Script web app link with fetch instead.
+var IN_SHEETS = !!(window.google && google.script && google.script.run);
+var cfg = { url: '', key: '' };
+try { cfg = JSON.parse(localStorage.getItem('trixxysStockCfg')) || cfg; } catch (e) {}
+if (!IN_SHEETS) {
+  window.google = { script: { get run() { return makeRunner(); } } };
+}
+function makeRunner() {
+  var ok = function () {}, bad = function (e) { fail(e); }, r;
+  r = new Proxy({}, { get: function (t, prop) {
+    if (prop === 'withSuccessHandler') return function (f) { ok = f; return r; };
+    if (prop === 'withFailureHandler') return function (f) { bad = f; return r; };
+    return function () {
+      var args = Array.prototype.slice.call(arguments);
+      if (!cfg.url) { bad(new Error('Not connected yet – fill in the connection details.')); showSetup(); return; }
+      fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ key: cfg.key, fn: prop, args: args }) })
+        .then(function (res) { return res.text(); })
+        .then(function (txt) {
+          var j; try { j = JSON.parse(txt); } catch (e) { throw new Error('The sheet link didn\'t answer properly. Check it ends in /exec and the deployment\'s access is "Anyone".'); }
+          if (j.ok) ok(j.result); else bad(new Error(j.error));
+        })
+        .catch(function (e) { bad(e instanceof Error ? e : new Error(String(e))); });
+    };
+  } });
+  return r;
+}
+function showSetup() {
+  document.getElementById('setup').style.display = 'block';
+  document.getElementById('cfgUrl').value = cfg.url || '';
+  document.getElementById('cfgKey').value = cfg.key || '';
+}
+
+var state = { sheet:null, items:[], where:'cellar', recognizing:false, handsFree:false, speaking:false, pending:null, undoStack:[] };
+var $ = function (id) { return document.getElementById(id); };
+
+// ---------- setup ----------
+function load(keep) {
+  msg('Loading…', 'ok');
+  google.script.run.withSuccessHandler(function (s) {
+    var sel = $('week'); sel.innerHTML = '';
+    s.sheets.forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
+    sel.value = s.current; state.sheet = s.current; state.items = s.items;
+    msg(keep ? 'Tabs and items reloaded' : '', 'ok'); renderLeft(); focusEntry();
+  }).withFailureHandler(fail).getSetup(keep ? state.sheet : null);
+}
+function reloadItems(cb) {
+  google.script.run.withSuccessHandler(function (items) { state.items = items; renderLeft(); if (cb) cb(); })
+    .withFailureHandler(fail).getItems(state.sheet);
+}
+
+// ---------- text helpers ----------
+function norm(s) {
+  return String(s).toLowerCase().replace(/[’'`]/g, '').replace(/&/g, ' and ')
+    .replace(/[^a-z0-9.]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+var ALIASES = { sf:'sugar free', jd:'jack daniels', jds:'jack daniels', capt:'captain', cap:'captain', morgan:'morgans',
+  gordon:'gordons', oj:'orange juice', pj:'pineapple juice', bib:'bib', rb:'red bull', wc:'white claw',
+  co2:'co2', 'j20':'j2o', jtwo:'j2o', moretti:'birra moretti', jager:'jagermeister', jaeger:'jagermeister' };
+var NUMWORDS = { zero:0, nought:0, none:0, a:1, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10,
+  eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19,
+  twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90 };
+
+// Turn spoken numbers into digits: "twenty four" -> 24, "one point five" -> 1.5, "two and a half" -> 2.5
+function wordsToDigits(s) {
+  var t = s.split(' '), out = [];
+  for (var i = 0; i < t.length; i++) {
+    var w = t[i];
+    if (w === 'half' && out.length && /^\d+(\.\d+)?$/.test(out[out.length-1])) { out[out.length-1] = String(+out[out.length-1] + 0.5); continue; }
+    if (w === 'and' && t[i+1] === 'a' && t[i+2] === 'half') { continue; }
+    if (w === 'a' && t[i+1] === 'half') { continue; }
+    if (w === 'half') { out.push('0.5'); continue; }
+    if (w === 'point' && out.length && /^\d+$/.test(out[out.length-1]) && t[i+1] !== undefined) {
+      var d = NUMWORDS.hasOwnProperty(t[i+1]) && t[i+1] !== 'a' ? NUMWORDS[t[i+1]] : (/^\d+$/.test(t[i+1]) ? t[i+1] : null);
+      if (d !== null) { out[out.length-1] = out[out.length-1] + '.' + d; i++; continue; }
+    }
+    if (w === 'point' && t[i+1] !== undefined) {
+      var d2 = NUMWORDS.hasOwnProperty(t[i+1]) && t[i+1] !== 'a' ? NUMWORDS[t[i+1]] : (/^\d+$/.test(t[i+1]) ? t[i+1] : null);
+      if (d2 !== null) { out.push('0.' + d2); i++; continue; }
+    }
+    if (NUMWORDS.hasOwnProperty(w) && w !== 'a') {
+      var n = NUMWORDS[w];
+      if (n >= 20 && n % 10 === 0 && NUMWORDS.hasOwnProperty(t[i+1]) && NUMWORDS[t[i+1]] > 0 && NUMWORDS[t[i+1]] < 10 && t[i+1] !== 'a') { n += NUMWORDS[t[i+1]]; i++; }
+      out.push(String(n)); continue;
+    }
+    out.push(w);
+  }
+  return out.join(' ');
+}
+
+// "romanoff - 11" -> { query:'romanoff', qty:11, where:null|'cellar'|'bar' }
+function parseLine(line) {
+  var s = norm(line);
+  s = s.split(' ').map(function (w) { return ALIASES[w] || w; }).join(' ');
+  s = wordsToDigits(s);
+  var toks = s.split(' ').filter(Boolean), where = null, add = false;
+  toks = toks.filter(function (w) {
+    if (w === 'add' || w === 'ad' || w === 'plus' || w === 'more' || w === 'another' || w === 'extra') { add = true; return false; }
+    if (w === 'cellar' || w === 'seller') { where = 'cellar'; return false; }
+    if (w === 'bar') { where = 'bar'; return false; }
+    return true;
+  });
+  var qi = -1;
+  for (var i = toks.length - 1; i >= 0; i--) { if (/^\d+(\.\d+)?$/.test(toks[i]) || /^\.\d+$/.test(toks[i])) { qi = i; break; } }
+  if (qi < 0) return { error: 'No quantity found in "' + line.trim() + '"' };
+  var qty = parseFloat(toks[qi]);
+  toks.splice(qi, 1);
+  if (!toks.length) return { error: 'No item name in "' + line.trim() + '"' };
+  while (toks.length && /^(and|on|to|another)$/.test(toks[0])) toks.shift();
+  while (toks.length && /^(and|on|to)$/.test(toks[toks.length - 1])) toks.pop();
+  if (!toks.length) return { error: 'No item name in "' + line.trim() + '"' };
+  return { query: toks.join(' '), qty: qty, where: where, add: add, raw: line.trim() };
+}
+
+// Score every item against the query; returns sorted matches
+function match(query) {
+  var q = norm(query).split(' ').filter(Boolean);
+  var res = [];
+  state.items.forEach(function (it) {
+    var itoks = norm(it.name).split(' ').filter(Boolean), joined = itoks.join('');
+    var score = 0, miss = 0, used = {};
+    q.forEach(function (w) {
+      var best = 0, bi = -1;
+      itoks.forEach(function (t, k) {
+        var sc = t === w ? 3 : (t.indexOf(w) === 0 ? 2 : (w.length > 2 && t.indexOf(w) > 0 ? 1 : 0));
+        if (sc > best && !used[k]) { best = sc; bi = k; }
+      });
+      if (!best && w.length > 2 && joined.indexOf(w) >= 0) best = 1;
+      if (best) { score += best; if (bi >= 0) used[bi] = true; } else miss++;
+    });
+    if (!score) return;
+    if (miss > (q.length >= 3 ? 1 : 0)) return;
+    var extra = itoks.length - Object.keys(used).length;
+    res.push({ item: it, score: score - miss * 2, extra: extra });
+  });
+  res.sort(function (a, b) { return b.score - a.score || a.extra - b.extra || a.item.name.length - b.item.name.length; });
+  return res;
+}
+
+// ---------- entering ----------
+function focusEntry() { if (!state.handsFree) $('entry').focus(); }
+
+function submit(textArg) {
+  var text = typeof textArg === 'string' ? textArg : $('entry').value;
+  if (!text.trim()) return;
+  var lines = text.split(/[,;\n]+|\bnext\b/i).map(function (l) { return l.trim(); }).filter(Boolean);
+  var problems = [], queue = [];
+  lines.forEach(function (l) {
+    var p = parseLine(l);
+    if (p.error) { problems.push(p.error); return; }
+    var m = match(p.query);
+    if (!m.length) { problems.push('Couldn\'t find "' + p.query + '"'); return; }
+    var tie = m.length > 1 && m[0].score === m[1].score && m[0].extra === m[1].extra;
+    if (tie) { queue.push({ p: p, options: m.filter(function (x) { return x.score === m[0].score; }).slice(0, 8) }); return; }
+    write(m[0].item, p.where || state.where, p.qty, p.add);
+  });
+  $('entry').value = ''; $('sugg').innerHTML = '';
+  if (problems.length) { msg(problems.map(esc).join('<br>'), 'err'); say(problems.length === 1 ? 'Sorry, ' + problems[0].replace(/"/g, '') : 'Sorry, I missed ' + problems.length + ' of those'); }
+  else msg('');
+  if (queue.length) askChoice(queue);
+  focusEntry();
+}
+
+function askChoice(queue) {
+  var q = queue.shift(), box = $('choices');
+  var done = function () { box.style.display = 'none'; state.pending = null; if (queue.length) askChoice(queue); focusEntry(); };
+  var pick = function (o) { write(o.item, q.p.where || state.where, q.p.qty, q.p.add); done(); };
+  state.pending = { q: q, pick: pick, skip: done };
+  box.innerHTML = '<div class="small">Which one for <b>' + esc(q.p.raw) + '</b>?' + (state.handsFree ? ' Say the number or name.' : '') + '</div>';
+  q.options.forEach(function (o, i) {
+    var b = document.createElement('button'); b.textContent = (i + 1) + '. ' + o.item.name;
+    b.onclick = function () { pick(o); };
+    box.appendChild(b);
+  });
+  var skip = document.createElement('button'); skip.textContent = 'Skip'; skip.style.color = 'var(--muted)';
+  skip.onclick = done;
+  box.appendChild(skip);
+  box.style.display = 'block';
+  say('Which one? ' + q.options.map(function (o, i) { return (i + 1) + ', ' + o.item.name; }).join('. '));
+}
+
+// Hands-free answer to "Which one?": a number, or words from the name, or "skip"
+function answerChoice(text) {
+  var pd = state.pending, t = wordsToDigits(norm(text));
+  if (/\b(skip|cancel|none|neither)\b/.test(t)) { pd.skip(); say('Skipped'); return; }
+  var n = t.match(/\b(\d+)\b/);
+  if (n && +n[1] >= 1 && +n[1] <= pd.q.options.length && t.split(' ').length <= 3) { pd.pick(pd.q.options[+n[1] - 1]); return; }
+  var saved = state.items;
+  state.items = pd.q.options.map(function (o) { return o.item; });
+  var m = match(t.replace(/\b(the|one|number)\b/g, ' '));
+  state.items = saved;
+  if (m.length && !(m.length > 1 && m[0].score === m[1].score && m[0].extra === m[1].extra)) { pd.pick(pd.q.options.filter(function (o) { return o.item === m[0].item; })[0]); return; }
+  say('Sorry, which number?');
+}
+
+function write(item, where, qty, addThis) {
+  var add = addThis || $('add').checked, sheet = state.sheet;
+  var li = document.createElement('li');
+  li.innerHTML = '<div><b>' + esc(item.name) + '</b> · <span class="where ' + where + '">' + cap(where) + '</span> · <span class="v">saving…</span></div>';
+  $('log').insertBefore(li, $('log').firstChild);
+  google.script.run.withSuccessHandler(function (r) {
+    item[where] = r.after; renderLeft();
+    var was = (r.before === '' || r.before === null) ? 'was blank' : 'was ' + r.before;
+    li.querySelector('.v').innerHTML = '<b>' + r.after + '</b> <span class="small">(' + was + ')</span>';
+    if (add) li.querySelector('.v').innerHTML += ' <span class="small">+' + qty + '</span>';
+    say(item.name + (add ? ', plus ' + qty + ', now ' : ', ') + r.after + (where !== state.where ? ', ' + where : ''));
+    var u = document.createElement('button'); u.textContent = 'Undo';
+    var undo = function () {
+      if (u.disabled) return;
+      u.disabled = true;
+      google.script.run.withSuccessHandler(function () { item[where] = r.before; renderLeft(); li.style.opacity = .45; u.textContent = 'Undone'; say('Undone ' + item.name); })
+        .withFailureHandler(function (e) { u.disabled = false; fail(e); })
+        .restoreCount(r.sheetName, r.row, r.name, r.where, r.before);
+    };
+    u.onclick = undo;
+    state.undoStack.push(undo);
+    li.appendChild(u);
+  }).withFailureHandler(function (e) { li.querySelector('.v').textContent = 'failed'; fail(e); say('That one failed to save'); })
+    .setCount(sheet, item.row, item.name, where, qty, add);
+}
+
+// ---------- live suggestions ----------
+function suggest() {
+  var v = $('entry').value, parts = v.split(/[,;\n]/), last = parts[parts.length - 1];
+  var p = parseLine(last), q = p.query || norm(last).replace(/[\d.]+\s*$/, '').trim();
+  var box = $('sugg'); box.innerHTML = '';
+  if (!q) return;
+  match(q).slice(0, 5).forEach(function (m) {
+    var b = document.createElement('button'), cur = m.item[state.where];
+    b.innerHTML = esc(m.item.name) + '<span>' + cap(state.where) + ': ' + (cur === '' ? '–' : cur) + '</span>';
+    b.onclick = function () { parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + m.item.name + ' - '; $('entry').value = parts.join(','); box.innerHTML = ''; $('entry').focus(); };
+    box.appendChild(b);
+  });
+}
+
+function renderLeft() {
+  $('leftWhere').textContent = cap(state.where);
+  var box = $('left'); box.innerHTML = '';
+  var left = state.items.filter(function (it) { return it[state.where] === '' || it[state.where] === null; });
+  if (!left.length) { box.innerHTML = '<span class="small">All done here 🎉</span>'; return; }
+  left.forEach(function (it) {
+    var b = document.createElement('button'); b.textContent = it.name;
+    b.onclick = function () { $('entry').value = it.name + ' - '; $('entry').focus(); };
+    box.appendChild(b);
+  });
+}
+
+// ---------- voice ----------
+// One-tap mode: tap 🎤 once and it keeps listening until you tap it again (or say "stop").
+// Each phrase is entered as soon as you pause. Say "cellar" / "bar" to switch, "undo" to undo the last one.
+var Rec = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, wakeLock = null;
+
+function say(text) {
+  if (!$('readback').checked || !window.speechSynthesis || !text) return;
+  // Pause listening while talking so it doesn't hear itself
+  state.speaking = true;
+  if (rec && state.recognizing) { try { rec.abort(); } catch (e) {} }
+  var u = new SpeechSynthesisUtterance(text); u.lang = 'en-GB'; u.rate = 1.15;
+  u.onend = u.onerror = function () { state.speaking = false; if (state.handsFree) startRec(); };
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+
+function heard(text) {
+  var t = norm(text);
+  $('heard').textContent = '“' + text.trim() + '”';
+  if (!t) return;
+  if (/^(stop|stop listening|finish|finished|done)$/.test(t)) { stopHandsFree(); say('Stopped listening'); return; }
+  if (/^(undo|undo that|scratch that|delete that)$/.test(t)) {
+    var u = state.undoStack.pop(); if (u) u(); else say('Nothing to undo'); return;
+  }
+  if (/^(cellar|seller|go to cellar|switch to cellar)$/.test(t)) { setWhere('cellar'); say('Cellar'); return; }
+  if (/^(bar|go to bar|switch to bar)$/.test(t)) { setWhere('bar'); say('Bar'); return; }
+  if (state.pending) { answerChoice(text); return; }
+  submit(text);
+}
+
+function startRec() {
+  if (!state.handsFree || state.recognizing || state.speaking) return;
+  rec = new Rec(); rec.lang = 'en-GB'; rec.continuous = true; rec.interimResults = false; rec.maxAlternatives = 1;
+  rec.onstart = function () { state.recognizing = true; $('mic').classList.add('listening'); };
+  rec.onend = function () {
+    state.recognizing = false;
+    if (state.handsFree && !state.speaking) setTimeout(startRec, 250); // phones stop after a pause – start again
+    else if (!state.handsFree) $('mic').classList.remove('listening');
+  };
+  rec.onerror = function (e) {
+    if (e.error === 'no-speech' || e.error === 'aborted') return; // normal, it just restarts
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+      stopHandsFree();
+      msg('The browser blocked the microphone. Check the mic permission for this page in your browser settings and try again.', 'err');
+      return;
+    }
+    msg('Mic problem (' + esc(e.error) + ') – still trying…', 'err');
+  };
+  rec.onresult = function (e) {
+    for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) heard(e.results[i][0].transcript);
+  };
+  try { rec.start(); } catch (err) { setTimeout(startRec, 500); }
+}
+
+function startHandsFree() {
+  state.handsFree = true; $('mic').classList.add('listening'); $('mic').textContent = '⏹';
+  $('hfbar').style.display = 'block';
+  document.activeElement && document.activeElement.blur(); // hide keyboard
+  try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }); } catch (e) {}
+  startRec();
+}
+function stopHandsFree() {
+  state.handsFree = false; $('mic').classList.remove('listening'); $('mic').textContent = '🎤';
+  $('hfbar').style.display = 'none';
+  if (rec) { try { rec.abort(); } catch (e) {} }
+  if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+}
+// Keep the screen awake again if you switch away and back
+document.addEventListener('visibilitychange', function () {
+  if (document.visibilityState === 'visible' && state.handsFree && navigator.wakeLock) {
+    navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; }).catch(function () {});
+    startRec();
+  }
+});
+
+if (!Rec) {
+  $('mic').onclick = function () { msg('This browser doesn\'t support voice input. On iPhone use Safari, on Android use Chrome.', 'err'); };
+} else {
+  $('mic').onclick = function () { if (state.handsFree) stopHandsFree(); else startHandsFree(); };
+}
+
+// ---------- misc ----------
+function setWhere(w) {
+  state.where = w;
+  $('tCellar').classList.toggle('on', w === 'cellar'); $('tBar').classList.toggle('on', w === 'bar');
+  renderLeft(); suggest(); focusEntry();
+}
+function msg(html, kind) { var m = $('msg'); m.innerHTML = html || ''; m.className = 'msg' + (html ? ' ' + (kind || 'ok') : ''); }
+function fail(e) { msg(esc(e && e.message ? e.message : String(e)), 'err'); }
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+$('tCellar').onclick = function () { setWhere('cellar'); };
+$('tBar').onclick = function () { setWhere('bar'); };
+$('go').onclick = submit;
+$('entry').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+$('entry').addEventListener('input', suggest);
+$('week').onchange = function () { state.sheet = this.value; reloadItems(); msg('Now filling in ' + esc(state.sheet), 'ok'); };
+$('refresh').onclick = function () { load(true); };
+$('newweek').onclick = function () {
+  if (!confirmNew()) return;
+  google.script.run.withSuccessHandler(function (name) { load(); msg('Created ' + esc(name), 'ok'); }).withFailureHandler(fail).newWeek();
+};
+var newArmed = false;
+function confirmNew() { if (newArmed) { newArmed = false; $('newweek').textContent = 'New week'; return true; } newArmed = true; $('newweek').textContent = 'Tap again'; setTimeout(function () { newArmed = false; $('newweek').textContent = 'New week'; }, 3000); return false; }
+
+if (IN_SHEETS) { $('title').style.display = 'none'; $('connBox').style.display = 'none'; }
+$('cfgSave').onclick = function () {
+  var u = $('cfgUrl').value.trim(), k = $('cfgKey').value.trim();
+  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) { msg('That doesn\'t look like an Apps Script web app link (it starts https://script.google.com/macros/s/ and ends /exec).', 'err'); return; }
+  if (!k) { msg('Enter the access code you set in Code.gs.', 'err'); return; }
+  cfg = { url: u, key: k };
+  try { localStorage.setItem('trixxysStockCfg', JSON.stringify(cfg)); } catch (e) {}
+  $('setup').style.display = 'none';
+  load();
+};
+$('cfgEdit').onclick = function () { showSetup(); window.scrollTo(0, 0); };
+if (!IN_SHEETS && !cfg.url) { showSetup(); } else { load(); }
+</script>
+</body>
+</html>
